@@ -18,6 +18,7 @@ jobs:
     - uses: actions/checkout@v4
       with:
         fetch-depth: 0
+        submodules: true
     - name: Use the develop make files
       if: matrix.ref == 'develop'
       run: |
