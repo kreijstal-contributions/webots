@@ -1,0 +1,66 @@
+name: macOS make test
+
+on:
+  push:
+    branches: [ci-macos-make-test]
+  workflow_dispatch:
+
+jobs:
+  make-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+        ref: [branch, develop]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Use the develop make files
+      if: matrix.ref == 'develop'
+      run: |
+        git fetch -q https://github.com/cyberbotics/webots.git develop
+        git checkout FETCH_HEAD -- resources/Makefile.include
+        git rm -rq resources/make
+    - name: Set up the Contents links
+      run: |
+        mkdir -p Contents/lib/controller
+        ln -s ../resources Contents/Resources
+        ln -s ../include Contents/include
+        which make; make --version | head -1
+    - name: Build the controller libraries
+      run: |
+        export WEBOTS_HOME=$PWD
+        make -C src/controller/c release -j4
+        make -C src/controller/cpp release -j4
+        lipo -archs Contents/lib/controller/libController.dylib Contents/lib/controller/libCppController.dylib
+    - name: Test a C and a .cc controller
+      run: |
+        export WEBOTS_HOME=$PWD
+        T=$RUNNER_TEMP/p/controllers
+        mkdir -p $T/c $T/cc
+        printf '#include <webots/robot.h>\n#include "h.h"\nint main() { wb_robot_init(); return VAL; }\n' > $T/c/c.c
+        printf '#include <webots/Robot.hpp>\n#include "h.h"\nint main() { webots::Robot r; return VAL; }\n' > $T/cc/cc.cc
+        status=0
+        check() { if eval "$2"; then echo "PASS: $1"; else echo "FAIL: $1"; status=1; fi; }
+        for d in c cc; do
+          cd $T/$d
+          echo '#define VAL 0' > h.h
+          printf 'include $(WEBOTS_HOME)/resources/Makefile.include\n' > Makefile
+          echo "::group::$d: make"; make -j4 > out.txt 2>&1; r=$?; cat out.txt; ls -R build; echo "::endgroup::"
+          check "$d: make" "[ $r = 0 ] && [ -x $d ]"
+          check "$d: fat binary" "lipo -archs $d | grep -q x86_64 && lipo -archs $d | grep -q arm64"
+          echo "::group::$d: dependency file"; cat build/release/$d.d 2>&1; echo "::endgroup::"
+          make > out.txt 2>&1; cat out.txt
+          check "$d: second make does nothing" "! grep -q '# compiling' out.txt"
+          sleep 1; touch h.h
+          make > out.txt 2>&1; cat out.txt
+          check "$d: header change rebuilds" "grep -q '# compiling' out.txt"
+          rm -f $d; make clean release > out.txt 2>&1; r=$?; cat out.txt; ls
+          check "$d: make clean release" "[ $r = 0 ] && [ -x $d ] && [ ! -d release ]"
+          rm -f $d; make -j4 clean release > out.txt 2>&1; r=$?; cat out.txt
+          check "$d: make -j4 clean release" "[ $r = 0 ] && [ -x $d ]"
+        done
+        exit $status
