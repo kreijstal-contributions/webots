@@ -36,7 +36,7 @@ jobs:
         export WEBOTS_HOME=$PWD
         make -C src/controller/c release -j4
         make -C src/controller/cpp release -j4
-        lipo -archs Contents/lib/controller/libController.dylib Contents/lib/controller/libCppController.dylib
+        for l in Contents/lib/controller/libController.dylib Contents/lib/controller/libCppController.dylib; do echo "$l: $(lipo -archs $l)"; done
     - name: Test a C and a .cc controller
       run: |
         export WEBOTS_HOME=$PWD
